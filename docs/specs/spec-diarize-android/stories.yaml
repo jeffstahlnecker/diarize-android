@@ -1,0 +1,49 @@
+- id: "1"
+  title: Android Gradle scaffold, CI workflow, and core domain/storage contracts
+  description: >-
+    Set up multi-module Gradle project (:core pure JVM, :app Android Compose),
+    GitHub Actions CI building arm64-v8a debug APKs, and core v1 DTOs + port interfaces (CAP-7).
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Pin Kotlin 2.1.20, AGP 8.9.1, Gradle 8.11.1, Ktor 3.1.2, minSdk 29, compileSdk/targetSdk 35.
+    Ensure :core has zero Android imports and ./gradlew testDebugUnitTest assembleDebug passes in CI.
+- id: "2"
+  title: Ktor CIO loopback HTTP v1 server, pairing security, and SSE event bus
+  description: >-
+    Implement the full v1 HTTP API, Host/Origin/PNA/Bearer security gates, pairing code
+    rate limiting, and SSE /v1/events stream in :core with exhaustive JVM contract tests (CAP-1, CAP-2).
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Match diarize-dnd/docs/http-api.md error codes, headers, and JSON shapes verbatim.
+    Test all 401/403/409/422/429/507 cases and CORS/PNA preflights on pure JVM.
+- id: "3"
+  title: Foreground Service WAV recorder and Minimal Companion Compose UI (First S26 APK)
+  description: >-
+    Implement Android ForegroundRecordingService (16 kHz WAV, 10 Hz levels, 30 s syncPoints,
+    orphan recovery, 2 GiB guard), SQLite archive store, and Compose companion UI (CAP-3, CAP-6).
+  spec_checkpoint: false
+  done_checkpoint: true
+  invoke_dev_with: >-
+    Pause at done_checkpoint so Jeff can sideload the APK on Samsung Galaxy S26 and verify
+    Brave Tailscale PWA <-> http://127.0.0.1:47653 pairing and background mic recording.
+- id: "4"
+  title: On-device model manager and sherpa-onnx diarization + DE/EN Whisper pipeline
+  description: >-
+    Add model download/SHA-256 verification UI, package sherpa-onnx arm64-v8a AAR, and wire
+    the serialized pyannote + WeSpeaker + Whisper DE/EN AnalysisWorker with SSE progress/ready (CAP-4, CAP-5).
+  spec_checkpoint: false
+  done_checkpoint: false
+  invoke_dev_with: >-
+    Keep model files out of the APK under filesDir/models/. Run analysis strictly one job at a time
+    and verify offline airplane-mode transcription.
+- id: "5"
+  title: Speaker library ops, audio deletion, USB-C mic discovery, and S26/DeX polish
+  description: >-
+    Complete speaker PATCH/merge persistence, DELETE /audio and deleteAudioWhenDone,
+    AudioManager USB-C input device listing, and S26 battery-optimization + DeX layout polish (CAP-3, CAP-5, CAP-6).
+  spec_checkpoint: false
+  done_checkpoint: true
+  invoke_dev_with: >-
+    Verify full end-to-end session recording -> stop -> diarized transcript -> speaker rename/merge -> quote import in DM Cockpit.
