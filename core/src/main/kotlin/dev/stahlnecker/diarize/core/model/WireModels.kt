@@ -319,4 +319,5 @@ data class StoredSpeaker(
     val label: String? = null,
     val notes: String? = null,
     val createdAt: String,
+    val embedding: List<Float>? = null,
 )

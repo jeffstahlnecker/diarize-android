@@ -15,7 +15,9 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
 import dev.stahlnecker.diarize.app.audio.AndroidAudioDeviceProvider
 import dev.stahlnecker.diarize.app.audio.WavAudioCapture
-import dev.stahlnecker.diarize.app.ml.StubDiarizationEngine
+import dev.stahlnecker.diarize.app.ml.SherpaOnnxDiarizationEngine
+import dev.stahlnecker.diarize.app.models.ModelManager
+import dev.stahlnecker.diarize.app.models.ModelManagerState
 import dev.stahlnecker.diarize.app.storage.SqliteArchiveStore
 import dev.stahlnecker.diarize.app.ui.MainActivity
 import dev.stahlnecker.diarize.core.events.SseEventBus
@@ -48,6 +50,7 @@ data class CompanionUiState(
     val micLevel: Double = 0.0,
     val recordingCount: Int = 0,
     val freeGb: Double = 0.0,
+    val models: ModelManagerState = ModelManagerState(),
     val errorText: String? = null,
 )
 
@@ -59,6 +62,7 @@ class DiarizeForegroundService : Service() {
     private lateinit var coordinator: DiarizeCoordinator
     private lateinit var httpServer: DiarizeHttpServer
     private lateinit var capture: WavAudioCapture
+    private lateinit var modelManager: ModelManager
     private var wakeLock: PowerManager.WakeLock? = null
 
     override fun onCreate() {
@@ -66,6 +70,7 @@ class DiarizeForegroundService : Service() {
         ensureChannel()
         store = SqliteArchiveStore(applicationContext)
         security = SecurityManager(store, SystemClock)
+        modelManager = sharedModelManager(applicationContext)
         val bus = SseEventBus()
         capture = WavAudioCapture(
             context = applicationContext,
@@ -76,13 +81,19 @@ class DiarizeForegroundService : Service() {
         coordinator = DiarizeCoordinator(
             store = store,
             capture = capture,
-            engine = StubDiarizationEngine(),
+            engine = SherpaOnnxDiarizationEngine(modelManager),
             devices = AndroidAudioDeviceProvider(applicationContext),
             clock = SystemClock,
             events = bus,
         )
         httpServer = DiarizeHttpServer(coordinator, security, DEFAULT_PORT)
         activeInstance = this
+
+        serviceScope.launch {
+            modelManager.state.collect { ms ->
+                _uiState.value = _uiState.value.copy(models = ms)
+            }
+        }
 
         // Observe SSE levels/state for live Compose UI
         serviceScope.launch {
@@ -244,6 +255,14 @@ class DiarizeForegroundService : Service() {
         @Volatile
         private var activeInstance: DiarizeForegroundService? = null
 
+        @Volatile
+        private var modelManagerSingleton: ModelManager? = null
+
+        fun sharedModelManager(ctx: Context): ModelManager =
+            modelManagerSingleton ?: synchronized(this) {
+                modelManagerSingleton ?: ModelManager(ctx.applicationContext).also { modelManagerSingleton = it }
+            }
+
         private val _uiState = MutableStateFlow(CompanionUiState())
         val uiState: StateFlow<CompanionUiState> = _uiState.asStateFlow()
 
@@ -264,6 +283,15 @@ class DiarizeForegroundService : Service() {
             ctx.startService(Intent(ctx, DiarizeForegroundService::class.java).setAction(ACTION_REVOKE_ALL))
         }
 
+        fun downloadModels(ctx: Context) {
+            sharedModelManager(ctx).startDownload()
+        }
+
+        fun deleteModels(ctx: Context) {
+            sharedModelManager(ctx).deleteAllModels()
+            _uiState.value = _uiState.value.copy(models = sharedModelManager(ctx).state.value)
+        }
+
         fun saveOrigins(ctx: Context, origins: List<String>) {
             if (activeInstance != null) {
                 ctx.startService(
@@ -278,6 +306,8 @@ class DiarizeForegroundService : Service() {
         }
 
         fun loadInitialOrigins(ctx: Context) {
+            val mm = sharedModelManager(ctx)
+            mm.refresh()
             if (activeInstance == null) {
                 val store = SqliteArchiveStore(ctx.applicationContext)
                 _uiState.value = _uiState.value.copy(
@@ -285,6 +315,7 @@ class DiarizeForegroundService : Service() {
                     pairedTokens = store.listTokens(),
                     recordingCount = store.listRecordings(limit = 200).size,
                     freeGb = store.freeBytes() / (1024.0 * 1024.0 * 1024.0),
+                    models = mm.state.value,
                 )
             }
         }

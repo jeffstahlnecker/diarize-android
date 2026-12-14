@@ -268,14 +268,64 @@ private fun CompanionScreen() {
                 }
             }
 
-            // 5. Paired Clients & Archive Footer
+            // 5. Offline ML Models (Story 4: pyannote + 3D-Speaker + Whisper Base DE/EN)
+            val modelState by remember { DiarizeForegroundService.sharedModelManager(ctx).state }.collectAsState()
+            Card(modifier = Modifier.fillMaxWidth()) {
+                Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text("Offline ML Models", fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = when {
+                                modelState.downloading -> "DOWNLOADING"
+                                modelState.ready -> "READY (${modelState.installedMb} MB)"
+                                else -> "NOT INSTALLED"
+                            },
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (modelState.ready) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                    Text(
+                        text = "Pyannote 3.0 diarization + 3D-Speaker voice matching + Whisper Base (DE/EN). ~245 MB one-time download; 100% offline afterwards.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    if (modelState.downloading) {
+                        Text(text = modelState.currentStep, style = MaterialTheme.typography.bodySmall)
+                        LinearProgressIndicator(
+                            progress = { modelState.progress.coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth().height(8.dp),
+                        )
+                    }
+                    modelState.error?.let { err ->
+                        Text(text = err, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        if (!modelState.ready && !modelState.downloading) {
+                            Button(onClick = { DiarizeForegroundService.downloadModels(ctx) }) {
+                                Text("Download Models (~245 MB)")
+                            }
+                        }
+                        if (modelState.installedMb > 0 && !modelState.downloading) {
+                            OutlinedButton(onClick = { DiarizeForegroundService.deleteModels(ctx) }) {
+                                Text("Delete Models")
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 6. Paired Clients & Archive Footer
             PairedClientsCard(state = state, onRevokeAll = { DiarizeForegroundService.revokeAll(ctx) })
 
             Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = String.format(
                     Locale.US,
-                    "Archive: %d recordings • %.1f GiB free • On-device ML models arrive in Story 4",
+                    "Archive: %d recordings • %.1f GiB free",
                     state.recordingCount,
                     state.freeGb,
                 ),
