@@ -9,6 +9,8 @@ on:
 jobs:
   build-and-test:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@v4
 
@@ -35,3 +37,19 @@ jobs:
           name: diarize-android-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+      - name: Publish direct APK download on GitHub Pre-Release
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cp app/build/outputs/apk/debug/app-debug.apk diarize-android-debug.apk
+          if gh release view latest-debug >/dev/null 2>&1; then
+            gh release upload latest-debug diarize-android-debug.apk --clobber
+          else
+            gh release create latest-debug diarize-android-debug.apk \
+              --prerelease \
+              --target "$GITHUB_SHA" \
+              --title "Latest Debug APK (S26 arm64-v8a)" \
+              --notes "Direct 1-tap sideloadable APK for Samsung Galaxy S26. Tap diarize-android-debug.apk below to download and install."
+          fi
