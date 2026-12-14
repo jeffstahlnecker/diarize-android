@@ -318,6 +318,20 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
         }
     }
 
+    override fun appendSegment(recordingId: String, segment: StoredSegment) {
+        val db = dbHelper.writableDatabase
+        val cv = ContentValues().apply {
+            put("id", segment.id)
+            put("recording_id", recordingId)
+            put("start_sec", segment.start)
+            put("end_sec", segment.end)
+            put("speaker_id", segment.speakerId)
+            put("text", segment.text)
+            put("confidence", segment.confidence)
+        }
+        db.insert("segments", null, cv)
+    }
+
     override fun listSegments(recordingId: String): List<StoredSegment> {
         val db = dbHelper.readableDatabase
         val out = mutableListOf<StoredSegment>()

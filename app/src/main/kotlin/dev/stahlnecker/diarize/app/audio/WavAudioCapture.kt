@@ -43,6 +43,7 @@ class WavAudioCapture(
     private val store: ArchiveStore,
     private val clock: Clock,
     private val onActiveChanged: (Boolean) -> Unit = {},
+    private val onPcmChunk: (recordingId: String, samples: FloatArray) -> Unit = { _, _ -> },
 ) : AudioCapturePort {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
@@ -138,16 +139,19 @@ class WavAudioCapture(
                             val startMs = now - (read * 1000L / SAMPLE_RATE)
                             firstSampleMs.complete(startMs)
                         }
-                        // Little-endian PCM16 write
+                        // Little-endian PCM16 write + normalized FloatArray for live VAD
                         val bb = ByteBuffer.wrap(byteBuf).order(ByteOrder.LITTLE_ENDIAN)
+                        val floatChunk = FloatArray(read)
                         var sumSq = 0.0
                         for (i in 0 until read) {
                             val s = shortBuf[i]
                             bb.putShort(s)
-                            val norm = s / 32768.0
-                            sumSq += norm * norm
+                            val norm = s / 32768.0f
+                            floatChunk[i] = norm
+                            sumSq += (norm * norm).toDouble()
                         }
                         raf.write(byteBuf, 0, read * 2)
+                        onPcmChunk(recordingId, floatChunk)
 
                         // Perceptual smoothed mic level (0..1)
                         val rms = sqrt(sumSq / read)

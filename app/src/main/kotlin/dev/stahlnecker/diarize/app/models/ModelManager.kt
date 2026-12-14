@@ -20,6 +20,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 data class ModelPaths(
+    val sileroVad: File,
     val segmentationModel: File,
     val embeddingModel: File,
     val whisperEncoder: File,
@@ -27,7 +28,15 @@ data class ModelPaths(
     val whisperTokens: File,
 ) {
     fun allExist(): Boolean =
-        segmentationModel.isFile &&
+        sileroVad.isFile &&
+            segmentationModel.isFile &&
+            embeddingModel.isFile &&
+            whisperEncoder.isFile &&
+            whisperDecoder.isFile &&
+            whisperTokens.isFile
+
+    fun liveReady(): Boolean =
+        sileroVad.isFile &&
             embeddingModel.isFile &&
             whisperEncoder.isFile &&
             whisperDecoder.isFile &&
@@ -36,6 +45,7 @@ data class ModelPaths(
 
 data class ModelManagerState(
     val ready: Boolean = false,
+    val liveReady: Boolean = false,
     val downloading: Boolean = false,
     val currentStep: String = "",
     val progress: Float = 0f,
@@ -56,6 +66,7 @@ class ModelManager(context: Context) {
     val state: StateFlow<ModelManagerState> = _state.asStateFlow()
 
     fun paths(): ModelPaths = ModelPaths(
+        sileroVad = File(modelsRoot, SILERO_VAD_FILENAME),
         segmentationModel = findFirstExisting(
             File(modelsRoot, "sherpa-onnx-pyannote-segmentation-3-0/model.int8.onnx"),
             File(modelsRoot, "sherpa-onnx-pyannote-segmentation-3-0/model.onnx"),
@@ -73,6 +84,7 @@ class ModelManager(context: Context) {
     )
 
     fun isReady(): Boolean = paths().allExist()
+    fun isLiveReady(): Boolean = paths().liveReady()
 
     fun refresh() {
         if (!_state.value.downloading) {
@@ -85,6 +97,7 @@ class ModelManager(context: Context) {
         downloadJob = scope.launch {
             _state.value = ModelManagerState(
                 ready = false,
+                liveReady = isLiveReady(),
                 downloading = true,
                 currentStep = "Starting model download...",
                 progress = 0f,
@@ -92,31 +105,38 @@ class ModelManager(context: Context) {
                 error = null,
             )
             try {
-                // 1. Pyannote segmentation (~7 MB)
+                // 1. Silero VAD (~0.6 MB) for live utterance segmentation
+                val vadDest = File(modelsRoot, SILERO_VAD_FILENAME)
+                if (!vadDest.isFile) {
+                    val tmp = File(modelsRoot, "$SILERO_VAD_FILENAME.tmp")
+                    downloadFile(SILERO_VAD_URL, tmp, "1/4 Silero VAD (~1 MB)", 0.0f, 0.03f)
+                    tmp.renameTo(vadDest)
+                }
+
+                // 2. Pyannote segmentation (~7 MB)
                 if (!paths().segmentationModel.isFile) {
                     val tmp = File(modelsRoot, "pyannote.tar.bz2.tmp")
-                    downloadFile(PYANNOTE_URL, tmp, "1/3 Pyannote segmentation (~7 MB)", 0.0f, 0.08f)
-                    _state.value = _state.value.copy(currentStep = "1/3 Extracting pyannote...", progress = 0.09f)
+                    downloadFile(PYANNOTE_URL, tmp, "2/4 Pyannote segmentation (~7 MB)", 0.03f, 0.10f)
+                    _state.value = _state.value.copy(currentStep = "2/4 Extracting pyannote...", progress = 0.11f)
                     extractTarBz2(tmp, modelsRoot)
                     tmp.delete()
                 }
 
-                // 2. 3D-Speaker CamPlus embeddings (~29 MB)
+                // 3. 3D-Speaker CamPlus embeddings (~29 MB)
                 val embDest = File(modelsRoot, EMBEDDING_FILENAME)
                 if (!embDest.isFile) {
                     val tmp = File(modelsRoot, "$EMBEDDING_FILENAME.tmp")
-                    downloadFile(EMBEDDING_URL, tmp, "2/3 Speaker embeddings (~29 MB)", 0.10f, 0.25f)
+                    downloadFile(EMBEDDING_URL, tmp, "3/4 Speaker embeddings (~29 MB)", 0.12f, 0.27f)
                     tmp.renameTo(embDest)
                 }
 
-                // 3. Whisper Base multilingual DE/EN (~207 MB)
+                // 4. Whisper Base multilingual DE/EN (~207 MB)
                 if (!paths().whisperEncoder.isFile || !paths().whisperDecoder.isFile || !paths().whisperTokens.isFile) {
                     val tmp = File(modelsRoot, "whisper-base.tar.bz2.tmp")
-                    downloadFile(WHISPER_BASE_URL, tmp, "3/3 Whisper Base DE/EN (~207 MB)", 0.25f, 0.90f)
-                    _state.value = _state.value.copy(currentStep = "3/3 Extracting Whisper Base...", progress = 0.93f)
+                    downloadFile(WHISPER_BASE_URL, tmp, "4/4 Whisper Base DE/EN (~207 MB)", 0.27f, 0.90f)
+                    _state.value = _state.value.copy(currentStep = "4/4 Extracting Whisper Base...", progress = 0.93f)
                     extractTarBz2(tmp, modelsRoot)
                     tmp.delete()
-                    // Keep int8 weights only to save ~140 MB on phone storage if both exist
                     val dir = File(modelsRoot, "sherpa-onnx-whisper-base")
                     if (File(dir, "base-encoder.int8.onnx").isFile) File(dir, "base-encoder.onnx").delete()
                     if (File(dir, "base-decoder.int8.onnx").isFile) File(dir, "base-decoder.onnx").delete()
@@ -125,6 +145,7 @@ class ModelManager(context: Context) {
                 val ready = isReady()
                 _state.value = ModelManagerState(
                     ready = ready,
+                    liveReady = isLiveReady(),
                     downloading = false,
                     currentStep = if (ready) "All offline models ready" else "Models incomplete",
                     progress = if (ready) 1f else 0f,
@@ -134,6 +155,7 @@ class ModelManager(context: Context) {
             } catch (t: Throwable) {
                 _state.value = ModelManagerState(
                     ready = isReady(),
+                    liveReady = isLiveReady(),
                     downloading = false,
                     currentStep = "",
                     progress = 0f,
@@ -237,6 +259,7 @@ class ModelManager(context: Context) {
 
     private fun computeIdleState(): ModelManagerState = ModelManagerState(
         ready = isReady(),
+        liveReady = isLiveReady(),
         downloading = false,
         currentStep = if (isReady()) "All offline models ready" else "Not downloaded",
         progress = if (isReady()) 1f else 0f,
@@ -251,6 +274,9 @@ class ModelManager(context: Context) {
     }
 
     companion object {
+        const val SILERO_VAD_FILENAME = "silero_vad.onnx"
+        const val SILERO_VAD_URL =
+            "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/$SILERO_VAD_FILENAME"
         const val PYANNOTE_URL =
             "https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2"
         const val EMBEDDING_FILENAME = "3dspeaker_speech_campplus_sv_en_voxceleb_16k.onnx"
