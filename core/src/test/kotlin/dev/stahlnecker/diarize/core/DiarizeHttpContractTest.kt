@@ -409,4 +409,110 @@ class DiarizeHttpContractTest {
         assertEquals(HttpStatusCode.PayloadTooLarge, tooBig.status)
         assertEquals("payload_too_large", WireJson.decodeFromString<ErrorEnvelope>(tooBig.bodyAsText()).error.code)
     }
+
+    @Test
+    fun `honors deleteAudioWhenDone, surfaces 503 models_unavailable, and recovers orphans`() = testApplication {
+        val (coord, sec, _) = buildEnv(engineReady = true)
+        application { installDiarizeApi(coord, sec, DEFAULT_PORT) }
+
+        val code = sec.currentPairingCode().code
+        val token = WireJson.decodeFromString<PairResponse>(
+            client.post("/v1/pair") {
+                header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                contentType(ContentType.Application.Json)
+                setBody("""{"code":"$code","clientName":"Test"}""")
+            }.bodyAsText(),
+        ).token
+
+        // 1. deleteAudioWhenDone=true deletes raw audio automatically once analysis finishes
+        val started = WireJson.decodeFromString<RecordingDto>(
+            client.post("/v1/recordings") {
+                header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"Auto-clean","deleteAudioWhenDone":true}""")
+            }.bodyAsText(),
+        )
+        client.post("/v1/recordings/${started.id}/stop") {
+            header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        var doneRec: RecordingDto? = null
+        repeat(30) {
+            val r = WireJson.decodeFromString<RecordingDto>(
+                client.get("/v1/recordings/${started.id}") {
+                    header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                    header(HttpHeaders.Authorization, "Bearer $token")
+                }.bodyAsText(),
+            )
+            if (r.state == "done") {
+                doneRec = r
+                return@repeat
+            }
+            delay(25)
+        }
+        assertNotNull(doneRec)
+        assertFalse(doneRec!!.hasAudio)
+        assertNotNull(doneRec!!.audioDeletedAt)
+
+        // 2. Orphan recording left in 'recording' state blocks new starts (409) until stopped
+        val orphan = started.copy(id = "rec_orphan123456", state = "recording", hasAudio = true, audioDeletedAt = null, transcribe = "manual")
+        coord.store.saveRecording(orphan)
+        val caps = WireJson.decodeFromString<CapabilitiesResponse>(
+            client.get("/v1/capabilities") {
+                header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                header(HttpHeaders.Authorization, "Bearer $token")
+            }.bodyAsText(),
+        )
+        assertEquals(listOf("rec_orphan123456"), caps.orphans.map { it.id })
+
+        val blocked = client.post("/v1/recordings") {
+            header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+            header(HttpHeaders.Authorization, "Bearer $token")
+            contentType(ContentType.Application.Json)
+            setBody("""{"title":"Blocked by orphan"}""")
+        }
+        assertEquals(HttpStatusCode.Conflict, blocked.status)
+
+        val recovered = client.post("/v1/recordings/rec_orphan123456/stop") {
+            header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.Accepted, recovered.status)
+        assertEquals("stopped", WireJson.decodeFromString<RecordingDto>(recovered.bodyAsText()).state)
+    }
+
+    @Test
+    fun `returns 503 models_unavailable when manual transcribe is triggered without models`() = testApplication {
+        val (coord, sec, _) = buildEnv(engineReady = false)
+        application { installDiarizeApi(coord, sec, DEFAULT_PORT) }
+
+        val code = sec.currentPairingCode().code
+        val token = WireJson.decodeFromString<PairResponse>(
+            client.post("/v1/pair") {
+                header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                contentType(ContentType.Application.Json)
+                setBody("""{"code":"$code","clientName":"Test"}""")
+            }.bodyAsText(),
+        ).token
+
+        val started = WireJson.decodeFromString<RecordingDto>(
+            client.post("/v1/recordings") {
+                header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+                header(HttpHeaders.Authorization, "Bearer $token")
+                contentType(ContentType.Application.Json)
+                setBody("""{"title":"No models yet","transcribe":"manual"}""")
+            }.bodyAsText(),
+        )
+        client.post("/v1/recordings/${started.id}/stop") {
+            header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        val tr = client.post("/v1/recordings/${started.id}/transcribe") {
+            header(HttpHeaders.Host, "127.0.0.1:$DEFAULT_PORT")
+            header(HttpHeaders.Authorization, "Bearer $token")
+        }
+        assertEquals(HttpStatusCode.ServiceUnavailable, tr.status)
+        assertEquals("models_unavailable", WireJson.decodeFromString<ErrorEnvelope>(tr.bodyAsText()).error.code)
+    }
 }

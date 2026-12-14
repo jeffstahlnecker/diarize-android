@@ -23,6 +23,7 @@ import dev.stahlnecker.diarize.app.ui.MainActivity
 import dev.stahlnecker.diarize.core.events.SseEventBus
 import dev.stahlnecker.diarize.core.http.DEFAULT_PORT
 import dev.stahlnecker.diarize.core.http.DiarizeHttpServer
+import dev.stahlnecker.diarize.core.model.InputDeviceInfo
 import dev.stahlnecker.diarize.core.model.StoredToken
 import dev.stahlnecker.diarize.core.ports.SystemClock
 import dev.stahlnecker.diarize.core.security.SecurityManager
@@ -48,7 +49,11 @@ data class CompanionUiState(
     val isRecording: Boolean = false,
     val activeTitle: String? = null,
     val micLevel: Double = 0.0,
+    val analyzingStep: String? = null,
+    val analyzingFraction: Float? = null,
+    val inputDevices: List<InputDeviceInfo> = emptyList(),
     val recordingCount: Int = 0,
+    val speakerCount: Int = 0,
     val freeGb: Double = 0.0,
     val models: ModelManagerState = ModelManagerState(),
     val errorText: String? = null,
@@ -62,6 +67,7 @@ class DiarizeForegroundService : Service() {
     private lateinit var coordinator: DiarizeCoordinator
     private lateinit var httpServer: DiarizeHttpServer
     private lateinit var capture: WavAudioCapture
+    private lateinit var devices: AndroidAudioDeviceProvider
     private lateinit var modelManager: ModelManager
     private var wakeLock: PowerManager.WakeLock? = null
 
@@ -71,6 +77,7 @@ class DiarizeForegroundService : Service() {
         store = SqliteArchiveStore(applicationContext)
         security = SecurityManager(store, SystemClock)
         modelManager = sharedModelManager(applicationContext)
+        devices = AndroidAudioDeviceProvider(applicationContext)
         val bus = SseEventBus()
         capture = WavAudioCapture(
             context = applicationContext,
@@ -82,7 +89,7 @@ class DiarizeForegroundService : Service() {
             store = store,
             capture = capture,
             engine = SherpaOnnxDiarizationEngine(modelManager),
-            devices = AndroidAudioDeviceProvider(applicationContext),
+            devices = devices,
             clock = SystemClock,
             events = bus,
         )
@@ -95,16 +102,26 @@ class DiarizeForegroundService : Service() {
             }
         }
 
-        // Observe SSE levels/state for live Compose UI
+        // Observe SSE levels/progress/state for live Compose UI
         serviceScope.launch {
             bus.events.collect { frame ->
-                if (frame.event == "levels") {
-                    val micMatch = Regex("\"mic\":([0-9.]+)").find(frame.dataJson)?.groupValues?.get(1)?.toDoubleOrNull()
-                    if (micMatch != null) {
-                        _uiState.value = _uiState.value.copy(micLevel = micMatch)
+                when (frame.event) {
+                    "levels" -> {
+                        val micMatch = Regex("\"mic\":([0-9.]+)").find(frame.dataJson)?.groupValues?.get(1)?.toDoubleOrNull()
+                        if (micMatch != null) {
+                            _uiState.value = _uiState.value.copy(micLevel = micMatch)
+                        }
                     }
-                } else {
-                    refreshState()
+                    "progress" -> {
+                        val step = Regex("\"step\":\"([^\"]+)\"").find(frame.dataJson)?.groupValues?.get(1)
+                        val frac = Regex("\"fraction\":([0-9.]+)").find(frame.dataJson)?.groupValues?.get(1)?.toFloatOrNull()
+                        _uiState.value = _uiState.value.copy(analyzingStep = step, analyzingFraction = frac)
+                    }
+                    "ready", "error" -> {
+                        _uiState.value = _uiState.value.copy(analyzingStep = null, analyzingFraction = null)
+                        refreshState()
+                    }
+                    else -> refreshState()
                 }
             }
         }
@@ -195,7 +212,9 @@ class DiarizeForegroundService : Service() {
             isRecording = activeId != null,
             activeTitle = activeRec?.title,
             micLevel = if (activeId == null) 0.0 else _uiState.value.micLevel,
+            inputDevices = devices.listInputDevices(),
             recordingCount = recs.size,
+            speakerCount = store.listStoredSpeakers().size,
             freeGb = store.freeBytes() / (1024.0 * 1024.0 * 1024.0),
         )
     }
