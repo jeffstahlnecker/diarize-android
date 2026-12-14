@@ -263,18 +263,36 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
 
     override fun mergeSpeaker(fromId: String, intoId: String): SpeakerDto? {
         val speakers = listStoredSpeakers()
-        if (speakers.none { it.id == fromId } || speakers.none { it.id == intoId }) return null
+        val fromSpk = speakers.firstOrNull { it.id == fromId } ?: return null
+        val intoSpk = speakers.firstOrNull { it.id == intoId } ?: return null
+        val mergedEmbedding = combineEmbeddings(intoSpk.embedding, fromSpk.embedding)
         val db = dbHelper.writableDatabase
         db.beginTransaction()
         try {
             val cv = ContentValues().apply { put("speaker_id", intoId) }
             db.update("segments", cv, "speaker_id = ?", arrayOf(fromId))
+            if (mergedEmbedding != null) {
+                val spCv = ContentValues().apply {
+                    put("embedding_json", WireJson.encodeToString(mergedEmbedding))
+                }
+                db.update("speakers", spCv, "id = ?", arrayOf(intoId))
+            }
             db.delete("speakers", "id = ?", arrayOf(fromId))
             db.setTransactionSuccessful()
         } finally {
             db.endTransaction()
         }
         return getSpeaker(intoId)
+    }
+
+    private fun combineEmbeddings(a: List<Float>?, b: List<Float>?): List<Float>? {
+        if (a == null || a.isEmpty()) return b
+        if (b == null || b.isEmpty() || b.size != a.size) return a
+        val sum = FloatArray(a.size) { i -> (a[i] + b[i]) * 0.5f }
+        var normSq = 0.0
+        for (v in sum) normSq += v * v
+        val norm = kotlin.math.sqrt(normSq).toFloat()
+        return if (norm > 1e-6f) sum.map { it / norm } else a
     }
 
     override fun replaceSegments(recordingId: String, segments: List<StoredSegment>) {
