@@ -209,14 +209,17 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
     override fun listStoredSpeakers(): List<StoredSpeaker> {
         val db = dbHelper.readableDatabase
         val out = mutableListOf<StoredSpeaker>()
-        db.rawQuery("SELECT id, label, notes, created_at FROM speakers ORDER BY created_at", null).use { c ->
+        db.rawQuery("SELECT id, label, notes, created_at, embedding_json FROM speakers ORDER BY created_at", null).use { c ->
             while (c.moveToNext()) {
+                val embJson = if (c.isNull(4)) null else c.getString(4)
+                val emb = embJson?.let { runCatching { WireJson.decodeFromString<List<Float>>(it) }.getOrNull() }
                 out.add(
                     StoredSpeaker(
                         id = c.getString(0),
                         label = if (c.isNull(1)) null else c.getString(1),
                         notes = if (c.isNull(2)) null else c.getString(2),
                         createdAt = c.getString(3),
+                        embedding = emb,
                     ),
                 )
             }
@@ -238,6 +241,7 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
             put("label", speaker.label)
             put("notes", speaker.notes)
             put("created_at", speaker.createdAt)
+            put("embedding_json", speaker.embedding?.let { WireJson.encodeToString(it) })
         }
         db.insertWithOnConflict("speakers", null, cv, SQLiteDatabase.CONFLICT_IGNORE)
     }
@@ -346,7 +350,7 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
         )
     }
 
-    private class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "diarize_archive.db", null, 1) {
+    private class DbHelper(ctx: Context) : SQLiteOpenHelper(ctx, "diarize_archive.db", null, 2) {
         override fun onCreate(db: SQLiteDatabase) {
             db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, val TEXT NOT NULL)")
             db.execSQL("CREATE TABLE allowed_origins (origin TEXT PRIMARY KEY)")
@@ -375,7 +379,8 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
                     id TEXT PRIMARY KEY,
                     label TEXT,
                     notes TEXT,
-                    created_at TEXT NOT NULL
+                    created_at TEXT NOT NULL,
+                    embedding_json TEXT
                 )""",
             )
             db.execSQL(
@@ -393,6 +398,10 @@ class SqliteArchiveStore(context: Context) : ArchiveStore {
             db.execSQL("CREATE INDEX idx_segments_spk ON segments(speaker_id)")
         }
 
-        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+            if (oldVersion < 2) {
+                db.execSQL("ALTER TABLE speakers ADD COLUMN embedding_json TEXT")
+            }
+        }
     }
 }

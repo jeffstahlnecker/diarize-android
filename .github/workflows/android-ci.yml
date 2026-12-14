@@ -25,6 +25,21 @@ jobs:
         with:
           gradle-version: '8.11.1'
 
+      - name: Cache sherpa-onnx Android AAR
+        uses: actions/cache@v4
+        with:
+          path: app/libs/sherpa-onnx-2.0.4.aar
+          key: sherpa-onnx-aar-v2.0.4
+
+      - name: Download sherpa-onnx Android AAR (v2.0.4)
+        run: |
+          mkdir -p app/libs
+          if [ ! -f app/libs/sherpa-onnx-2.0.4.aar ]; then
+            curl -fSL -o app/libs/sherpa-onnx-2.0.4.aar \
+              https://github.com/k2-fsa/sherpa-onnx/releases/download/v2.0.4/sherpa-onnx-2.0.4.aar
+          fi
+          ls -lh app/libs/sherpa-onnx-2.0.4.aar
+
       - name: Run core JVM contract tests and Android unit tests
         run: gradle :core:test :app:testDebugUnitTest --stacktrace
 
