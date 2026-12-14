@@ -102,6 +102,7 @@ interface ArchiveStore {
     fun updateSpeaker(id: String, hasLabel: Boolean, label: String?, hasNotes: Boolean, notes: String?): SpeakerDto?
     fun mergeSpeaker(fromId: String, intoId: String): SpeakerDto?
     fun replaceSegments(recordingId: String, segments: List<StoredSegment>)
+    fun appendSegment(recordingId: String, segment: StoredSegment)
     fun listSegments(recordingId: String): List<StoredSegment>
     fun listStoredSpeakers(): List<StoredSpeaker>
 }
@@ -195,6 +196,10 @@ class InMemoryArchiveStore(
 
     override fun replaceSegments(recordingId: String, segments: List<StoredSegment>) {
         segmentsByRec[recordingId] = segments
+    }
+
+    override fun appendSegment(recordingId: String, segment: StoredSegment) {
+        segmentsByRec[recordingId] = segmentsByRec[recordingId].orEmpty() + segment
     }
 
     override fun listSegments(recordingId: String): List<StoredSegment> = segmentsByRec[recordingId].orEmpty()
